@@ -1,0 +1,29 @@
+{
+  "name": "sillon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "dev": "node --experimental-strip-types scripts/server.ts dev",
+    "build": "next build",
+    "start": "node --experimental-strip-types scripts/server.ts start",
+    "typecheck": "tsc --noEmit",
+    "sync": "node --experimental-strip-types scripts/sync.ts",
+    "reminders": "node --experimental-strip-types scripts/reminders.ts",
+    "test": "node --experimental-strip-types --experimental-test-isolation=none --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "cheerio": "1.0.0-rc.9",
+    "lucide-react": "0.468.0",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "typescript": "5.9.3"
+  }
+}
