@@ -148,25 +148,43 @@ export async function fetchGenius(url: string) {
   return response.text();
 }
 
-export async function syncGenius({ all = false, years }: { all?: boolean; years?: string[] } = {}) {
+export type PublishGeniusPage = (page: string, year: string, html: string) => Promise<number>;
+
+export async function syncGenius({ all = false, years, publish }: {
+  all?: boolean;
+  years?: string[];
+  publish?: PublishGeniusPage;
+} = {}) {
   const index = await fetchGenius(GENIUS_URL);
   const yearPages = findYearPages(index);
   if (!yearPages.size) throw new Error("Aucune page annuelle détectée sur Genius.");
   const currentYear = Number(todayInParis().slice(0, 4));
-  const existing = new Set(database().prepare("SELECT page FROM imported_pages UNION SELECT page FROM releases WHERE active = 1")
+  const existing = publish ? null : new Set(database().prepare("SELECT page FROM imported_pages UNION SELECT page FROM releases WHERE active = 1")
     .all().map((row) => row.page));
-  const targets = [...yearPages].filter(([year, page]) => years ? years.includes(year) : all || Number(year) >= currentYear - 1 || !existing.has(page))
+  const targets = [...yearPages].filter(([year, page]) => years ? years.includes(year) : all || Number(year) >= currentYear - 1 || (existing && !existing.has(page)))
     .sort(([a], [b]) => b.localeCompare(a));
-  const imported: ImportedPage[] = [];
+  let pages = 0;
+  let releases = 0;
   const failed: { year: string; error: string }[] = [];
   for (const [year, page] of targets) {
-    if (imported.length || failed.length) await new Promise((resolve) => setTimeout(resolve, 450));
+    if (pages || failed.length) await new Promise((resolve) => setTimeout(resolve, 450));
+    let imported: ImportedPage | undefined;
     try {
-      imported.push(readGeniusPage(await fetchGenius(page), page, year));
+      const html = await fetchGenius(page);
+      if (publish) {
+        releases += await publish(page, year, html);
+      } else {
+        imported = readGeniusPage(html, page, year);
+      }
     } catch (error) {
       failed.push({ year, error: error instanceof Error ? error.message : String(error) });
+      continue;
     }
+    if (imported) {
+      replacePages([imported]);
+      releases += imported.releases.length;
+    }
+    pages++;
   }
-  replacePages(imported);
-  return { pages: imported.length, releases: imported.reduce((total, page) => total + page.releases.length, 0), failed };
+  return { pages, releases, failed };
 }

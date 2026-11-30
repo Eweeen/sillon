@@ -25,15 +25,21 @@ export async function runScheduledJob(name: string, interval: number, run: () =>
 }
 
 export function startAutomaticJobs() {
+  const importOnServer = process.env.SILLON_AUTO_GENIUS !== "0";
+  console.info("[Sillon] Tâches automatiques activées.");
+  if (!importOnServer) console.info("[Sillon] Import direct depuis Genius désactivé (SILLON_AUTO_GENIUS=0).");
   const run = async () => {
     try {
       await Promise.all([
-        runScheduledJob("Import Genius", 6 * 60 * minute, async () => {
+        importOnServer ? runScheduledJob("Import Genius", 6 * 60 * minute, async () => {
+          console.info("[Sillon] Import Genius en cours.");
           const result = await syncGenius();
           console.info(`[Sillon] Genius · ${result.pages} pages, ${result.releases} sorties, ${result.failed.length} échecs`);
+          const firstFailure = result.failed[0];
+          if (firstFailure) console.warn(`[Sillon] Genius ${firstFailure.year} : ${firstFailure.error}`);
           if (result.pages) await enrichRecentProjects();
           return result.pages > 0 && result.failed.length === 0;
-        }),
+        }) : undefined,
         runScheduledJob("Rappels", minute, async () => {
           const result = await sendDueReminders();
           if (result.sent || result.failed) console.info(`[Sillon] Rappels · ${result.sent} envoyés, ${result.failed} échecs`);
@@ -45,6 +51,5 @@ export function startAutomaticJobs() {
     }
   };
   void run();
-  const timer = setInterval(run, minute);
-  return () => clearInterval(timer);
+  setInterval(run, minute).unref();
 }

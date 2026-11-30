@@ -17,7 +17,7 @@ Pour tester l’installation et la consultation hors ligne, lancez `npm run buil
 
 ## Import Genius
 
-Avec `npm run dev` ou `npm start`, Sillon déclenche un import en arrière-plan quand il est dû, puis l’actualise toutes les six heures tant que le serveur tourne. Le premier import couvre les années disponibles. Les suivants actualisent les années récentes et récupèrent les années encore manquantes.
+Au démarrage de Next.js, Sillon déclenche un import en arrière-plan quand il est dû, puis l’actualise toutes les six heures tant que le serveur tourne. Le premier import parcourt les années disponibles en commençant par les plus récentes. Chaque année apparaît dans le catalogue dès que son import est terminé. Les imports suivants actualisent les années récentes et récupèrent les années encore manquantes.
 
 L’import part de la discographie, suit les liens annuels et extrait les projets, les artistes, les dates et les liens. Sillon récupère les pochettes et les listes de titres pour une sélection de sorties récentes et à venir, ainsi qu’à l’ouverture d’une fiche. Les informations peuvent venir de la fiche d’album ou de l’annotation Genius. [Discographie du rap français](https://genius.com/albums/Genius-france/Discographie-du-rap-francais)
 
@@ -34,6 +34,27 @@ npm run sync -- --html-dir ./exports-genius
 ```
 
 Le résultat de chaque import indique le nombre de pages et les échecs éventuels. Une page indisponible conserve les sorties de son dernier import réussi.
+
+### Import Genius depuis une autre machine
+
+Si Genius renvoie un HTTP 403 au conteneur, lancez l’import sur une machine où Genius répond. Dans Dokploy, définissez `SILLON_AUTO_GENIUS=0` pour arrêter les tentatives locales et conservez `SILLON_AUTO_JOBS=1` pour les rappels. Sur la machine qui importe, ajoutez le même `JOB_TOKEN` que dans Dokploy à votre fichier `.env.local`.
+
+```sh
+npm run sync -- --push https://sillon.example.com --years 2026  # Import d’une année
+npm run sync -- --push https://sillon.example.com --all         # Import initial des archives
+npm run sync -- --push https://sillon.example.com               # Année en cours, année précédente et années futures
+```
+
+Vous pouvez planifier la dernière commande toutes les six heures sur cette machine. Pour envoyer des fichiers déjà enregistrés, ajoutez `--html-dir ./exports-genius` à la commande `--push`. Sillon analyse et enregistre chaque page dans la base du serveur.
+
+### Import automatique avec GitHub Actions
+
+1. Une fois le workflow sur la branche par défaut, lancez **Actions → Import Genius → Run workflow** avec le mode `probe`. Il vérifie que le runner peut lire Genius et n’a besoin d’aucun jeton.
+2. Si le test passe, déployez la version qui accepte `--push` dans Dokploy. Configurez `SILLON_AUTO_GENIUS=0` et `SILLON_AUTO_JOBS=1` pour laisser les rappels actifs.
+3. Dans les paramètres GitHub du dépôt, sous **Secrets and variables → Actions**, créez la variable `SILLON_SYNC_URL` avec l’URL HTTPS de Sillon et le secret `SILLON_JOB_TOKEN` avec le même jeton que `JOB_TOKEN` dans Dokploy.
+4. Lancez une fois le mode `archives` pour importer l’historique, ou le mode `recent` pour importer les années récentes. Le workflow actualise ensuite les années récentes toutes les six heures.
+
+Si le runner reçoit aussi un HTTP 403, exécutez `npm run sync -- --probe` directement sur un autre serveur accessible, par exemple l’hôte Dokploy. Si le test passe, planifiez la commande `--push` sur cet hôte.
 
 ## Rappels
 

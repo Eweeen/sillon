@@ -1,0 +1,56 @@
+name: Import Genius
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Tester Genius, importer les années récentes ou importer les archives"
+        type: choice
+        default: probe
+        options:
+          - probe
+          - recent
+          - archives
+
+permissions:
+  contents: read
+
+concurrency:
+  group: genius-import
+  cancel-in-progress: false
+
+jobs:
+  import:
+    if: github.event_name == 'workflow_dispatch' || vars.SILLON_SYNC_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - name: Tester l’accès à Genius
+        if: inputs.mode == 'probe'
+        run: npm run sync -- --probe
+      - name: Envoyer les sorties à Sillon
+        if: inputs.mode != 'probe'
+        shell: bash
+        env:
+          SILLON_SYNC_URL: ${{ vars.SILLON_SYNC_URL }}
+          JOB_TOKEN: ${{ secrets.SILLON_JOB_TOKEN }}
+          IMPORT_MODE: ${{ inputs.mode }}
+        run: |
+          if [[ -z "$SILLON_SYNC_URL" || -z "$JOB_TOKEN" ]]; then
+            echo "::error::Configurez la variable SILLON_SYNC_URL et le secret SILLON_JOB_TOKEN."
+            exit 1
+          fi
+          args=(--push "$SILLON_SYNC_URL")
+          if [[ "$IMPORT_MODE" == archives ]]; then
+            args+=(--all)
+          fi
+          npm run sync -- "${args[@]}"
