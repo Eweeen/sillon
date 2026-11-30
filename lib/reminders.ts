@@ -31,11 +31,13 @@ export async function sendDueReminders(now = new Date(), send = fetch) {
     UNION
     SELECT f.profile, r.id FROM due_releases r JOIN release_artists a ON a.release = r.id
     JOIN artist_follows f ON f.artist = a.artist
-  ) SELECT s.*, r.id, r.artist, r.title, r.date, COALESCE(d.source_url, r.url) AS url FROM recipients w
+  ) SELECT s.*, r.id, r.artist, r.title, r.date,
+    CASE WHEN r.source = 'genius' THEN COALESCE(d.source_url, r.url) ELSE r.url END AS url FROM recipients w
     JOIN settings s ON s.profile = w.profile JOIN due_releases r ON r.id = w.id
     LEFT JOIN project_details d ON d.release = r.id WHERE s.email_enabled = 1 OR s.discord_enabled = 1`)
     .all(today, addDays(today, 7)) as unknown as Delivery[];
-  const announcements = db.prepare(`SELECT DISTINCT s.*, r.id, r.artist, r.title, r.date, COALESCE(d.source_url, r.url) AS url
+  const announcements = db.prepare(`SELECT DISTINCT s.*, r.id, r.artist, r.title, r.date,
+    CASE WHEN r.source = 'genius' THEN COALESCE(d.source_url, r.url) ELSE r.url END AS url
     FROM artist_follows f JOIN settings s ON s.profile = f.profile JOIN release_artists a ON a.artist = f.artist
     JOIN releases r ON r.id = a.release LEFT JOIN project_details d ON d.release = r.id
     WHERE r.active = 1 AND r.first_seen > f.followed_at AND (s.email_enabled = 1 OR s.discord_enabled = 1)

@@ -1,3 +1,7 @@
+export function geniusEnabled() {
+  return process.env.NODE_ENV !== "production";
+}
+
 export function geniusLink(href: string | undefined, base = "https://genius.com/") {
   if (!href) return undefined;
   try {
@@ -20,13 +24,17 @@ export class GeniusHttpError extends Error {
 }
 
 export async function geniusResponse(url: URL | string, accept = "text/html", request = fetch) {
+  if (!geniusEnabled()) throw new Error("Les requêtes Genius sont réservées au développement.");
   let target = new URL(url);
   const signal = AbortSignal.timeout(15_000);
   for (let hop = 0; hop < 4; hop++) {
     if (!geniusLink(target.href)) throw new Error("URL Genius invalide.");
     const response = await request(target, { cache: "no-store", redirect: "manual", signal,
       headers: { Accept: accept, "User-Agent": "Sillon/0.1 (rap release catalog)" } });
-    if (response.headers.get("cf-mitigated") === "challenge") throw new GeniusHttpError(response.status);
+    if (response.headers.get("cf-mitigated") === "challenge") {
+      await response.body?.cancel();
+      throw new GeniusHttpError(response.status);
+    }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get("location");
       await response.body?.cancel();

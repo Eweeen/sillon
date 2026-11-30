@@ -4,8 +4,9 @@ import { ArrowDown, ArrowRight, ArrowUpRight, Bell, BellRing, CalendarDays, Chec
   LibraryBig, Mail, MessageSquare, Radio, Search, Settings2, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { artistCredits, DEFAULT_PREFERENCES, formatDate, GENIUS_URL, isUpcoming, matchesSearch, normalize, RELEASE_TYPES, weekToDateBounds } from "@/lib/catalog";
-import type { ArtistFollow, Catalog, Preferences, ProjectDetails, Release } from "@/lib/catalog";
+import { artistCredits, compareDiscographyDates, DEFAULT_PREFERENCES, formatDate, formatMonth, GENIUS_URL,
+  isUpcoming, matchesSearch, normalize, RELEASE_TYPES, TRACKMUSIK_URL, weekToDateBounds } from "@/lib/catalog";
+import type { ArtistFollow, Catalog, Preferences, ProjectDetails, Release, ReleaseArtwork } from "@/lib/catalog";
 
 type View = "agenda" | "discographie" | "rappels";
 type Period = "day" | "week" | "upcoming";
@@ -29,12 +30,84 @@ function Logo({ onClick }: { onClick: () => void }) {
   </button>;
 }
 
-function Cover({ release }: { release: Release }) {
-  const [broken, setBroken] = useState<string>();
-  return <div className={`cover cover-${release.artist.length % 4}`}>
+const coverRequests = new Map<string, Promise<ReleaseArtwork | null>>();
+const coverQueue: (() => void)[] = [];
+let activeCoverRequests = 0;
+
+function requestCover(id: string, fallback: boolean) {
+  const key = `${id}:${fallback}`;
+  const existing = coverRequests.get(key);
+  if (existing) return existing;
+  const request = new Promise<ReleaseArtwork | null>((resolve) => {
+    const start = () => {
+      activeCoverRequests++;
+      const suffix = fallback ? "?fallback=1" : "";
+      fetch(`/api/releases/${encodeURIComponent(id)}/cover${suffix}`)
+        .then((response) => response.ok ? response.json() : null)
+        .catch(() => null)
+        .then(resolve)
+        .finally(() => {
+          activeCoverRequests--;
+          coverRequests.delete(key);
+          coverQueue.shift()?.();
+        });
+    };
+    if (activeCoverRequests < 2) start();
+    else coverQueue.push(start);
+  });
+  coverRequests.set(key, request);
+  return request;
+}
+
+function useArtwork(release: Release) {
+  const target = useRef<HTMLDivElement>(null);
+  const [loaded, setLoaded] = useState<ReleaseArtwork | null>(null);
+  const [broken, setBroken] = useState<string[]>([]);
+  const primary: ReleaseArtwork | undefined = release.cover ? { cover: release.cover } : undefined;
+  const artwork = [primary, loaded, release.appleArtwork].find((item) => item && !broken.includes(item.cover));
+  const lookup = release.source !== "selection" && !artwork;
+  const fallback = Boolean(release.cover && broken.includes(release.cover));
+
+  useEffect(() => {
+    if (!lookup || !target.current) return;
+    let active = true;
+    const fetchCover = () => {
+      void requestCover(release.id, fallback).then((result) => { if (active) setLoaded(result); });
+    };
+    if (typeof IntersectionObserver === "undefined") {
+      fetchCover();
+      return () => { active = false; };
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      fetchCover();
+    }, { rootMargin: "160px" });
+    observer.observe(target.current);
+    return () => { active = false; observer.disconnect(); };
+  }, [release.id, lookup, fallback]);
+
+  return { target, artwork, markBroken: (url: string) => setBroken((urls) => [...urls, url]) };
+}
+
+function Cover({ release, state }: { release: Release; state: ReturnType<typeof useArtwork> }) {
+  const cover = state.artwork?.cover;
+  return <div ref={state.target} className={`cover cover-${release.artist.length % 4}`}>
     <div className="cover-placeholder" aria-hidden="true"><Disc3 size={64} strokeWidth={0.8} /></div>
-    {release.cover && release.cover !== broken && <img src={release.cover} alt="" loading="lazy" decoding="async" onError={() => setBroken(release.cover)} />}
+    {cover && <img src={cover} alt="" loading="lazy" decoding="async" onError={() => state.markBroken(cover)} />}
   </div>;
+}
+
+function AppleMusicLink({ url }: { url?: string }) {
+  if (!url) return null;
+  return <a className="apple-artwork-link" href={url} target="_blank" rel="noreferrer" aria-label="Écouter sur Apple Music">
+    <img src="https://tools.applemediaservices.com/api/badges/listen-on-apple-music/standard-black/fr-fr?size=250x83" alt="" width={108} height={36} loading="lazy" />
+  </a>;
+}
+
+function DetailCover({ release }: { release: Release }) {
+  const state = useArtwork(release);
+  return <div><Cover release={release} state={state} /><AppleMusicLink url={state.artwork?.appleUrl} /></div>;
 }
 
 function upcoming(release: Release, today: string) {
@@ -66,17 +139,19 @@ function ReleaseCard({ release, today, watched, pending, open, watch }: {
   release: Release; today: string; watched: boolean; pending: boolean; open: () => void; watch: () => void;
 }) {
   const canWatch = watched || (release.date.length === 10 && release.date >= today);
+  const artwork = useArtwork(release);
   return <article className="release-card">
     <button type="button" className="release-open" onClick={open} aria-label={`${release.title}, ${release.artist}`}>
       <div className="cover-wrap">
-        <Cover release={release} /><span className="type-tag">{release.type}</span>
+        <Cover release={release} state={artwork} /><span className="type-tag">{release.type}</span>
       </div>
       <div className="release-info">
         <span className="release-artist">{release.artist}</span>
-        <h3>{release.title}</h3>
+        <h3 title={release.title}>{release.title}</h3>
         <time dateTime={release.date}><CalendarDays size={12} /> {release.announced && release.date.length === 4 ? "Date à confirmer" : formatDate(release.date)}</time>
       </div>
     </button>
+    <AppleMusicLink url={artwork.artwork?.appleUrl} />
     {canWatch && <button type="button" disabled={pending} className={`card-bell icon-button ${watched ? "is-watched" : ""}`}
       onClick={watch} aria-label={`${watched ? "Retirer le rappel" : "Ajouter un rappel"} pour ${release.title}`} aria-pressed={watched}>
       {watched ? <BellRing size={17} /> : <Bell size={17} />}
@@ -275,6 +350,7 @@ export function Sillon({ initial }: { initial: Catalog }) {
     if (view === "agenda" && !searchActive && period === "upcoming") {
       return Number(b.date.length === 10) - Number(a.date.length === 10) || a.date.localeCompare(b.date) || artwork;
     }
+    if (view === "discographie") return compareDiscographyDates(a.date, b.date) || artwork;
     return b.date.localeCompare(a.date) || artwork;
   }),
   [catalog, searchActive, query, year, type, view, watched, followed, period, weekStart, weekEnd]);
@@ -284,11 +360,15 @@ export function Sillon({ initial }: { initial: Catalog }) {
 
   const archive = searchActive || view === "discographie";
   const pageLimit = view === "agenda" && !searchActive ? Math.max(4, limit - 8) : limit;
-  const groups = new Map<string, Release[]>();
+  const groups = new Map<string, Map<string, Release[]>>();
   for (const release of visible.slice(0, pageLimit)) {
     const group = archive ? release.date.slice(0, 4) : "";
-    const rows = groups.get(group) ?? [];
-    rows.push(release); groups.set(group, rows);
+    const month = view === "discographie" ? release.date.slice(0, 7) : "";
+    const months = groups.get(group) ?? new Map<string, Release[]>();
+    const rows = months.get(month) ?? [];
+    rows.push(release);
+    months.set(month, rows);
+    groups.set(group, months);
   }
   const activePeriod = periods.find((item) => item.id === period)!;
   const sectionTitle = searchActive ? "Résultats" : view === "discographie" ? "Discographie" : view === "rappels" ? "Mes rappels" : activePeriod.title;
@@ -398,12 +478,15 @@ export function Sillon({ initial }: { initial: Catalog }) {
           {view === "agenda" && !searchActive && period === "day" && <button className="secondary" type="button" onClick={() => setPeriod("week")}>Voir la semaine <ArrowRight size={15} /></button>}
         </div>}
 
-        {[...groups].map(([group, releases]) => <div className="year-group" key={group}>
+        {[...groups].map(([group, months]) => <div className="year-group" key={group}>
           {group && <h2 className="year-label">{group}</h2>}
-          <div className="grid">
-            {releases.map((release) => <ReleaseCard key={release.id} release={release} today={catalog.today} watched={watched.has(release.id)}
-              pending={pending} open={() => setSelected(release)} watch={() => newWatch(release)} />)}
-          </div>
+          {[...months].map(([month, releases]) => <div className={month ? "month-group" : undefined} key={month}>
+            {month && <h3 className="month-label">{month.length === 7 ? formatMonth(month) : "Mois non précisé"}</h3>}
+            <div className="grid">
+              {releases.map((release) => <ReleaseCard key={release.id} release={release} today={catalog.today} watched={watched.has(release.id)}
+                pending={pending} open={() => setSelected(release)} watch={() => newWatch(release)} />)}
+            </div>
+          </div>)}
         </div>)}
         {visible.length > pageLimit && <button className="secondary more" type="button" onClick={() => setLimit((n) => n + 12)}>Afficher plus de sorties <ArrowDown size={16} /></button>}
       </section>
@@ -415,8 +498,13 @@ export function Sillon({ initial }: { initial: Catalog }) {
     </main>
 
     <footer className="site-footer frame">
-      <div className="source-status"><Radio size={16} /><span>{!online ? "Mode hors ligne" : catalog.source === "selection" ? "Sélection de démonstration" : `Import Genius du ${new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", dateStyle: "medium" }).format(new Date(catalog.syncedAt!))}`}</span>
-        <a href={GENIUS_URL} target="_blank" rel="noreferrer">Source Genius <ArrowUpRight size={13} /></a></div>
+      <div className="source-status">
+        <Radio size={16} />
+        <span>{!online ? "Mode hors ligne" : !catalog.syncedAt ? "Sélection de démonstration" :
+          `${catalog.source === "mixed" ? "Mise à jour du" : catalog.source === "trackmusik" ? "Import TrackMusik du" : "Import Genius du"} ${new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", dateStyle: "medium" }).format(new Date(catalog.syncedAt))}`}</span>
+        {catalog.source !== "trackmusik" && <a href={GENIUS_URL} target="_blank" rel="noreferrer">Source Genius <ArrowUpRight size={13} /></a>}
+        {(catalog.source === "trackmusik" || catalog.source === "mixed") && <a href={TRACKMUSIK_URL} target="_blank" rel="noreferrer">Source TrackMusik <ArrowUpRight size={13} /></a>}
+      </div>
       {!installed && <button className="install-button" type="button" onClick={install}><Download size={16} /> Installer l’app</button>}
     </footer>
 
@@ -424,22 +512,22 @@ export function Sillon({ initial }: { initial: Catalog }) {
 
     {selected && <Dialog title="Détail de la sortie" close={() => setSelected(null)}>
       <div className="release-detail">
-        <Cover key={selected.id} release={details?.cover ? { ...selected, cover: details.cover } : selected} />
-        <div><span className="detail-type">{selected.type}</span><h3>{selected.title}</h3><p>{selected.artist}</p>
+        <DetailCover key={selected.id} release={details?.cover ? { ...selected, cover: details.cover } : selected} />
+        <div><span className="detail-type">{selected.type}</span><h3 title={selected.title}>{selected.title}</h3><p>{selected.artist}</p>
           <time dateTime={selected.date}><CalendarDays size={15} /> {selected.announced && selected.date.length === 4 ? "Date à confirmer" : formatDate(selected.date, true)}</time>
         </div>
       </div>
       <div className="detail-actions">
-        <a className="secondary" href={details?.url ?? selected.url} target="_blank" rel="noreferrer">{selected.source === "genius" ? "Voir sur Genius" : "Voir la source"}<ArrowUpRight size={16} /></a>
+        <a className="secondary" href={details?.url ?? selected.url} target="_blank" rel="noreferrer">{selected.source === "genius" ? "Voir sur Genius" : selected.source === "trackmusik" ? "Voir sur TrackMusik" : "Voir la source"}<ArrowUpRight size={16} /></a>
         {(detailWatched || (selected.date.length === 10 && selected.date >= catalog.today)) && <button className="primary" type="button" disabled={pending}
           onClick={() => newWatch(selected)}>{detailWatched ? <BellRing size={17} /> : <Bell size={17} />}{detailWatched ? "Retirer le rappel" : "Me rappeler"}</button>}
       </div>
-      {detailWatched && <p className="detail-note">{selected.source === "selection" ? "L’envoi sera disponible pour cette sortie après son import depuis Genius." : !activeChannel ? "Configure un canal pour recevoir ce rappel." : `Rappel prévu ${prefs.leadDays === 0 ? "le jour de la sortie" : `${prefs.leadDays} ${prefs.leadDays === 1 ? "jour" : "jours"} avant la sortie`}.`} <button type="button" onClick={openSettings}>Réglages</button></p>}
+      {detailWatched && <p className="detail-note">{selected.source === "selection" ? "L’envoi sera disponible pour cette sortie après son import dans le catalogue." : !activeChannel ? "Configure un canal pour recevoir ce rappel." : `Rappel prévu ${prefs.leadDays === 0 ? "le jour de la sortie" : `${prefs.leadDays} ${prefs.leadDays === 1 ? "jour" : "jours"} avant la sortie`}.`} <button type="button" onClick={openSettings}>Réglages</button></p>}
       {selectedArtist && <button className="text-button detail-artist" type="button" disabled={pending} aria-pressed={followed.has(selectedArtist.id)}
         onClick={() => toggleArtist(selectedArtist)}>{followed.has(selectedArtist.id) ? `Ne plus suivre ${selectedArtist.name}` : `Suivre ${selectedArtist.name}`}</button>}
       {selected.source === "genius" && <section className="project-tracks" aria-label="Titres du projet" aria-busy={details === undefined}>
         <h4>Titres</h4>
-        {details === undefined ? <p role="status">Recherche des titres sur Genius…</p> : details?.tracks.length ?
+        {details === undefined ? <p role="status">Chargement des titres…</p> : details?.tracks.length ?
           <ol>{details.tracks.map(({ title, url }, index) => <li key={`${index}-${title}`}>
             {url ? <a href={url} target="_blank" rel="noreferrer">{title}<ArrowUpRight size={14} /></a> : <span>{title}</span>}
           </li>)}</ol> : <p>Liste de titres indisponible sur Genius.</p>}

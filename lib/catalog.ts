@@ -1,6 +1,12 @@
 export const GENIUS_URL = "https://genius.com/albums/Genius-france/Discographie-du-rap-francais";
+export const TRACKMUSIK_URL = "https://www.trackmusik.fr/media/albums-rap-francais";
 export const RELEASE_TYPES = ["Album", "EP", "Mixtape", "Single", "Compilation", "Projet"] as const;
 export type ReleaseType = (typeof RELEASE_TYPES)[number];
+
+export interface ReleaseArtwork {
+  cover: string;
+  appleUrl?: string;
+}
 
 export interface Release {
   id: string;
@@ -11,7 +17,8 @@ export interface Release {
   announced?: boolean;
   url: string;
   cover?: string;
-  source: "genius" | "selection";
+  appleArtwork?: ReleaseArtwork;
+  source: "genius" | "trackmusik" | "selection";
 }
 
 export interface ProjectDetails {
@@ -25,7 +32,7 @@ export interface ArtistFollow { id: string; name: string }
 export interface Catalog {
   releases: Release[];
   syncedAt: string | null;
-  source: Release["source"];
+  source: Release["source"] | "mixed";
   today: string;
 }
 
@@ -68,6 +75,7 @@ const parisDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris", d
 const dayFormat = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" });
 const longFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 const monthFormat = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric", timeZone: "UTC" });
+const monthNameFormat = new Intl.DateTimeFormat("fr-FR", { month: "long", timeZone: "UTC" });
 
 export function todayInParis(now = new Date()) {
   return parisDate.format(now);
@@ -89,6 +97,14 @@ export function formatDate(date: string, long = false) {
   if (date.length === 4) return date;
   if (date.length === 7) return monthFormat.format(new Date(`${date}-01T00:00:00Z`));
   return (long ? longFormat : dayFormat).format(new Date(`${date}T00:00:00Z`));
+}
+
+export function formatMonth(month: string) {
+  return monthNameFormat.format(new Date(`${month}-01T00:00:00Z`));
+}
+
+export function compareDiscographyDates(a: string, b: string) {
+  return b.slice(0, 7).localeCompare(a.slice(0, 7)) || a.length - b.length || b.localeCompare(a);
 }
 
 export function isUpcoming(date: string, today: string) {

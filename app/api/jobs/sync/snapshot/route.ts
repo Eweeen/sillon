@@ -1,7 +1,8 @@
 import { readGeniusPage } from "@/lib/genius";
 import { geniusLink } from "@/lib/genius-http";
 import { authorizeJob } from "@/lib/job-auth";
-import { replacePages } from "@/lib/store";
+import { readBoundedBody } from "@/lib/request-body";
+import { database, replacePages } from "@/lib/store";
 
 export const runtime = "nodejs";
 
@@ -24,21 +25,8 @@ export async function POST(request: Request) {
     return Response.json({ error: "Page HTML attendue." }, { status: 415 });
   }
 
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let html = "";
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > maximumSize) {
-      void reader.cancel().catch(() => undefined);
-      return Response.json({ error: "Page HTML trop volumineuse." }, { status: 413 });
-    }
-    html += decoder.decode(value, { stream: true });
-  }
-  html += decoder.decode();
+  const html = await readBoundedBody(request.body, maximumSize);
+  if (html === null) return Response.json({ error: "Page HTML trop volumineuse." }, { status: 413 });
 
   let snapshot;
   try {
@@ -47,5 +35,12 @@ export async function POST(request: Request) {
     return Response.json({ error: error instanceof Error ? error.message : "Import impossible." }, { status: 422 });
   }
   replacePages([snapshot]);
-  return Response.json({ releases: snapshot.releases.length });
+  if (searchParams.get("details") !== "1") return Response.json({ releases: snapshot.releases.length });
+
+  const projects = database().prepare(`SELECT r.id, r.title, r.artist, r.url, r.date FROM releases r
+    LEFT JOIN project_details d ON d.release = r.id
+    WHERE r.page = ? AND r.active = 1 AND r.source = 'genius'
+      AND (d.cover IS NULL OR d.tracks IS NULL OR d.tracks = '[]')
+    ORDER BY r.date DESC, r.id`).all(page);
+  return Response.json({ releases: snapshot.releases.length, projects });
 }

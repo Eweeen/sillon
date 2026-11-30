@@ -1,7 +1,9 @@
 import { syncGenius } from "./genius.ts";
 import { enrichRecentProjects } from "./genius-details.ts";
+import { GeniusHttpError, geniusEnabled } from "./genius-http.ts";
 import { sendDueReminders } from "./reminders.ts";
 import { database } from "./store.ts";
+import { syncTrackMusik } from "./trackmusik.ts";
 
 const minute = 60_000;
 
@@ -24,22 +26,42 @@ export async function runScheduledJob(name: string, interval: number, run: () =>
   return true;
 }
 
+async function importReleases(useGenius: boolean, useTrackMusik: boolean) {
+  if (useGenius) {
+    console.info("[Sillon] Import Genius en cours.");
+    let result;
+    try {
+      result = await syncGenius();
+    } catch (error) {
+      if (!useTrackMusik || !(error instanceof GeniusHttpError)) throw error;
+      console.warn(`[Sillon] Import Genius : ${error.message}`);
+    }
+
+    if (result) {
+      console.info(`[Sillon] Genius · ${result.pages} pages, ${result.releases} sorties, ${result.failed.length} échecs`);
+      const firstFailure = result.failed[0];
+      if (firstFailure) console.warn(`[Sillon] Genius ${firstFailure.year} : ${firstFailure.error}`);
+      if (result.pages) await enrichRecentProjects();
+      if (result.pages && !firstFailure) return true;
+      if (!useTrackMusik) return false;
+    }
+  }
+
+  const releases = await syncTrackMusik();
+  console.info(`[Sillon] TrackMusik · ${releases} sorties`);
+  return true;
+}
+
 export function startAutomaticJobs() {
-  const importOnServer = process.env.SILLON_AUTO_GENIUS !== "0";
+  const useGenius = geniusEnabled() && process.env.SILLON_AUTO_GENIUS !== "0";
+  const useTrackMusik = (process.env.SILLON_AUTO_TRACKMUSIK ?? (geniusEnabled() ? "0" : "1")) === "1";
+  const importJob = useGenius ? "Import Genius" : "Import TrackMusik";
   console.info("[Sillon] Tâches automatiques activées.");
-  if (!importOnServer) console.info("[Sillon] Import direct depuis Genius désactivé (SILLON_AUTO_GENIUS=0).");
+  if (!useGenius) console.info("[Sillon] Import direct depuis Genius désactivé.");
   const run = async () => {
     try {
       await Promise.all([
-        importOnServer ? runScheduledJob("Import Genius", 6 * 60 * minute, async () => {
-          console.info("[Sillon] Import Genius en cours.");
-          const result = await syncGenius();
-          console.info(`[Sillon] Genius · ${result.pages} pages, ${result.releases} sorties, ${result.failed.length} échecs`);
-          const firstFailure = result.failed[0];
-          if (firstFailure) console.warn(`[Sillon] Genius ${firstFailure.year} : ${firstFailure.error}`);
-          if (result.pages) await enrichRecentProjects();
-          return result.pages > 0 && result.failed.length === 0;
-        }) : undefined,
+        useGenius || useTrackMusik ? runScheduledJob(importJob, 6 * 60 * minute, () => importReleases(useGenius, useTrackMusik)) : undefined,
         runScheduledJob("Rappels", minute, async () => {
           const result = await sendDueReminders();
           if (result.sent || result.failed) console.info(`[Sillon] Rappels · ${result.sent} envoyés, ${result.failed} échecs`);

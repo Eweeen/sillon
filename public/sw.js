@@ -29,7 +29,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   const page = request.mode === 'navigate' && url.pathname === '/';
-  const data = url.pathname === '/api/catalog' || /^\/api\/releases\/[^/]+$/.test(url.pathname);
+  const data = url.pathname === '/api/catalog' || /^\/api\/releases\/[^/]+(?:\/cover)?$/.test(url.pathname);
   if (!page && !data && !asset(url)) return;
 
   event.respondWith((async () => {

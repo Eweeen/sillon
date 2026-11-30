@@ -79,21 +79,31 @@ function dateValue(year: string, month: number, day = 0) {
 
 const namedDate = new RegExp(`^(?:(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\\s+)?(\\d{1,2})(?:er)?\\s+(${MONTH})(?:\\s+(${YEAR.source}))?(?=$|\\s|[:–—-])`, "i");
 const monthHeading = new RegExp(`^(${MONTH})(?:\\s+${YEAR.source})?\\s*:?\\s*$`, "i");
-const uncertainHeading = /^(?:dates?\s+(?:non connues?|inconnues?|à confirmer)|sans date|prochainement|sorties? à venir|à venir)\s*:?$/i;
+const unconfirmedHeading = /^dates?\s+à\s+confirmer\s*:?$/i;
+const uncertainHeading = /^(?:dates?\s+(?:non connues?|inconnues?)|sans date|prochainement|sorties? à venir|à venir)\s*:?$/i;
 
-export function parseGeniusYear(html: string, page: string, year: string): Release[] {
+function parseYear(html: string, page: string, year: string) {
   let period = year;
   let announced = false;
+  let unconfirmed = false;
   const unique = new Map<string, Release>();
+  const excluded = new Set<string>();
   for (const line of extractLines(html, page)) {
     let text = line.text.replace(/\s+/g, " ").trim().replace(/^[•*–—-]+\s*/, "").trim();
     if (text.startsWith("[") && text.endsWith("]")) text = text.slice(1, -1).trim();
     if (!text) continue;
     const month = text.match(monthHeading);
-    if (month) { period = dateValue(year, monthNumber(month[1])) ?? year; announced = false; continue; }
-    if (uncertainHeading.test(text)) {
+    if (month) {
+      period = dateValue(year, monthNumber(month[1])) ?? year;
+      announced = false;
+      unconfirmed = false;
+      continue;
+    }
+    const isUnconfirmedHeading = unconfirmedHeading.test(text);
+    if (isUnconfirmedHeading || uncertainHeading.test(text)) {
       period = year;
-      announced = /prochainement|à confirmer|à venir/i.test(text);
+      announced = /prochainement|à venir/i.test(text);
+      unconfirmed = isUnconfirmedHeading;
       continue;
     }
     let date = period;
@@ -118,26 +128,36 @@ export function parseGeniusYear(html: string, page: string, year: string): Relea
     const left = text.slice(0, separator.index).trim();
     const right = text.slice(separator.index + separator[0].length).trim().replace(/^[«“"]\s*|\s*[»”"]$/g, "");
     if (!left || !right || left.length > 160 || right.length > 240 || !/\p{L}/u.test(text)) continue;
-    const album = line.albums.find((link) => normalize(link.title) === normalize(right)) ?? line.albums[0];
     const id = releaseId(left, right);
     if (id === ":") continue;
+    if (unconfirmed) {
+      excluded.add(id);
+      continue;
+    }
+    const album = line.albums.find((link) => normalize(link.title) === normalize(right)) ?? line.albums[0];
     const release: Release = { id, title: right, artist: left, date, type, announced,
       url: album?.url ?? line.annotation ?? page, source: "genius" };
     const previous = unique.get(id);
     if (!previous || previous.date.length < date.length) unique.set(id, release);
   }
-  return [...unique.values()];
+  return { releases: [...unique.values()], excludedIds: [...excluded].filter((id) => !unique.has(id)) };
+}
+
+export function parseGeniusYear(html: string, page: string, year: string): Release[] {
+  return parseYear(html, page, year).releases;
 }
 
 export function readGeniusPage(html: string, page: string, year: string): ImportedPage {
-  const releases = parseGeniusYear(html, page, year);
+  const { releases, excludedIds } = parseYear(html, page, year);
+  if (excludedIds.length) return { page, releases, excludedIds };
   if (releases.length) return { page, releases };
   const lines = extractLines(html, page).map(({ text }) => text.replace(/\s+/g, " ").trim());
   const months = new Set(lines.flatMap((line) => {
     const heading = line.match(monthHeading);
     return heading ? [monthNumber(heading[1])] : [];
   }));
-  if (months.size === 12 && lines.every((line) => monthHeading.test(line) || uncertainHeading.test(line) || /^[-–—]+$/.test(line))) {
+  if (months.size === 12 && lines.every((line) => monthHeading.test(line) || uncertainHeading.test(line) ||
+      unconfirmedHeading.test(line) || /^[-–—]+$/.test(line))) {
     return { page, releases, empty: true };
   }
   throw new Error("Aucune sortie reconnue sur cette page.");
@@ -150,8 +170,9 @@ export async function fetchGenius(url: string) {
 
 export type PublishGeniusPage = (page: string, year: string, html: string) => Promise<number>;
 
-export async function syncGenius({ all = false, years, publish }: {
+export async function syncGenius({ all = false, archives = false, years, publish }: {
   all?: boolean;
+  archives?: boolean;
   years?: string[];
   publish?: PublishGeniusPage;
 } = {}) {
@@ -161,7 +182,11 @@ export async function syncGenius({ all = false, years, publish }: {
   const currentYear = Number(todayInParis().slice(0, 4));
   const existing = publish ? null : new Set(database().prepare("SELECT page FROM imported_pages UNION SELECT page FROM releases WHERE active = 1")
     .all().map((row) => row.page));
-  const targets = [...yearPages].filter(([year, page]) => years ? years.includes(year) : all || Number(year) >= currentYear - 1 || (existing && !existing.has(page)))
+  const targets = [...yearPages].filter(([year, page]) => {
+    if (years) return years.includes(year);
+    if (archives) return Number(year) < currentYear;
+    return all || Number(year) >= currentYear - 1 || (existing && !existing.has(page));
+  })
     .sort(([a], [b]) => b.localeCompare(a));
   let pages = 0;
   let releases = 0;

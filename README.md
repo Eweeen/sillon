@@ -11,15 +11,15 @@ npm ci
 npm run dev
 ```
 
-Avant le premier import Genius, l’app affiche une sélection de démonstration avec les sources de chaque fiche. Les notifications externes concernent les sorties importées depuis Genius. Les rappels et réglages sont associés au navigateur par un cookie et à l’instance par une base SQLite. Par défaut, la base se trouve dans `.sillon/catalog.sqlite`. Pour un hébergement, utilisez un serveur Node.js avec un volume persistant.
+Avant le premier import, l’app affiche une sélection de démonstration avec les sources de chaque fiche. Les notifications externes concernent les sorties importées. Les rappels et réglages sont associés au navigateur par un cookie et à l’instance par une base SQLite. Par défaut, la base se trouve dans `.sillon/catalog.sqlite`. Pour un hébergement, utilisez un serveur Node.js avec un volume persistant.
 
 Pour tester l’installation et la consultation hors ligne, lancez `npm run build` puis `npm start`. La PWA est installable sur `localhost` ou en HTTPS. Après une première visite en ligne, le catalogue consulté est disponible hors connexion. La modification des rappels et des réglages nécessite une connexion.
 
-## Import Genius
+## Import Genius en développement
 
-Au démarrage de Next.js, Sillon déclenche un import en arrière-plan quand il est dû, puis l’actualise toutes les six heures tant que le serveur tourne. Le premier import parcourt les années disponibles en commençant par les plus récentes. Chaque année apparaît dans le catalogue dès que son import est terminé. Les imports suivants actualisent les années récentes et récupèrent les années encore manquantes.
+En développement, Sillon déclenche un import Genius en arrière-plan toutes les six heures quand `SILLON_AUTO_GENIUS` est actif. Le premier import parcourt les années disponibles en commençant par les plus récentes. Chaque année apparaît dans le catalogue dès que son import est terminé. Les imports suivants actualisent les années récentes et récupèrent les années encore manquantes.
 
-L’import part de la discographie, suit les liens annuels et extrait les projets, les artistes, les dates et les liens. Sillon récupère les pochettes et les listes de titres pour une sélection de sorties récentes et à venir, ainsi qu’à l’ouverture d’une fiche. Les informations peuvent venir de la fiche d’album ou de l’annotation Genius. [Discographie du rap français](https://genius.com/albums/Genius-france/Discographie-du-rap-francais)
+L’import part de la discographie, suit les liens annuels et extrait les projets, les artistes, les dates et les liens. Les projets de la rubrique « Date à confirmer » sont écartés. Un nouvel import retire les projets précédemment enregistrés qui figurent encore dans cette rubrique. En développement, Sillon cherche aussi les pochettes des cartes visibles et les titres à l’ouverture d’une fiche. Les informations peuvent venir de la fiche d’album ou de l’annotation Genius. [Discographie du rap français](https://genius.com/albums/Genius-france/Discographie-du-rap-francais)
 
 ```sh
 npm run sync                       # Années manquantes, année précédente et années récentes
@@ -35,9 +35,9 @@ npm run sync -- --html-dir ./exports-genius
 
 Le résultat de chaque import indique le nombre de pages et les échecs éventuels. Une page indisponible conserve les sorties de son dernier import réussi.
 
-### Import Genius depuis une autre machine
+### Export Genius depuis le poste de développement
 
-Si Genius renvoie un HTTP 403 au conteneur, lancez l’import sur une machine où Genius répond. Dans Dokploy, définissez `SILLON_AUTO_GENIUS=0` pour arrêter les tentatives locales et conservez `SILLON_AUTO_JOBS=1` pour les rappels. Sur la machine qui importe, ajoutez le même `JOB_TOKEN` que dans Dokploy à votre fichier `.env.local`.
+Sur le poste de développement, ajoutez le même `JOB_TOKEN` que dans Dokploy à votre fichier `.env.local`. La production reçoit les données exportées et consulte sa base locale pour les fiches Genius.
 
 ```sh
 npm run sync -- --push https://sillon.example.com --years 2026  # Import d’une année
@@ -45,16 +45,31 @@ npm run sync -- --push https://sillon.example.com --all         # Import initial
 npm run sync -- --push https://sillon.example.com               # Année en cours, année précédente et années futures
 ```
 
-Vous pouvez planifier la dernière commande toutes les six heures sur cette machine. Pour envoyer des fichiers déjà enregistrés, ajoutez `--html-dir ./exports-genius` à la commande `--push`. Sillon analyse et enregistre chaque page dans la base du serveur.
+Pour envoyer des fichiers déjà enregistrés, ajoutez `--html-dir ./exports-genius` à la commande `--push`. Sillon analyse et enregistre chaque page dans la base du serveur.
 
-### Import automatique avec GitHub Actions
+### Archives Genius avec pochettes et titres
 
-1. Une fois le workflow sur la branche par défaut, lancez **Actions → Import Genius → Run workflow** avec le mode `probe`. Il vérifie que le runner peut lire Genius et n’a besoin d’aucun jeton.
-2. Si le test passe, déployez la version qui accepte `--push` dans Dokploy. Configurez `SILLON_AUTO_GENIUS=0` et `SILLON_AUTO_JOBS=1` pour laisser les rappels actifs.
-3. Dans les paramètres GitHub du dépôt, sous **Secrets and variables → Actions**, créez la variable `SILLON_SYNC_URL` avec l’URL HTTPS de Sillon et le secret `SILLON_JOB_TOKEN` avec le même jeton que `JOB_TOKEN` dans Dokploy.
-4. Lancez une fois le mode `archives` pour importer l’historique, ou le mode `recent` pour importer les années récentes. Le workflow actualise ensuite les années récentes toutes les six heures.
+Déployez la version qui accepte l’envoi des fiches et ajoutez le `JOB_TOKEN` de Dokploy à votre `.env.local`. Depuis une machine où Genius répond, commencez par une année ou importez les années précédentes en une fois.
 
-Si le runner reçoit aussi un HTTP 403, exécutez `npm run sync -- --probe` directement sur un autre serveur accessible, par exemple l’hôte Dokploy. Si le test passe, planifiez la commande `--push` sur cet hôte.
+```sh
+npm run sync -- --push https://sillon.example.com --years 2025 --with-details
+npm run sync -- --push https://sillon.example.com --archives --with-details
+```
+
+Le calendrier annuel est envoyé en premier. La commande cherche ensuite les pochettes et les listes de titres sur Genius et enregistre les résultats par lots dans Sillon. L’import complet peut prendre plusieurs heures. Vous pouvez relancer la même commande après une interruption. Les fiches qui contiennent déjà une pochette et une liste de titres sont ignorées.
+
+### Calendrier TrackMusik dans Dokploy
+
+Dans Dokploy, ces valeurs activent l’agenda TrackMusik et les rappels.
+
+```ini
+SILLON_AUTO_JOBS=1
+SILLON_AUTO_TRACKMUSIK=1
+```
+
+Le serveur actualise le calendrier TrackMusik toutes les six heures et continue de vérifier les rappels chaque minute. Le catalogue accumule les sorties parues observées à chaque import. TrackMusik couvre les sorties récentes et à venir. [Calendrier TrackMusik](https://www.trackmusik.fr/media/albums-rap-francais)
+
+Les cartes visibles sans pochette cherchent automatiquement une correspondance Apple Music. Sillon affiche la pochette et un lien vers l’album quand l’artiste, le titre et l’année correspondent. Pour lancer un import TrackMusik ponctuel dans la base de l’instance, exécutez `npm run sync -- --trackmusik`.
 
 ## Rappels
 
@@ -65,7 +80,7 @@ Dans la recherche ou dans **Mes rappels**, suivez un artiste par son nom, même 
 - E-mail. Copiez `.env.example` vers `.env.local`. Configurez `RESEND_API_KEY` et `REMINDER_FROM` avec un expéditeur vérifié. `REMINDER_ALLOWED_EMAILS` accepte une liste d’adresses séparées par des virgules. [Documentation Resend](https://resend.com/docs/api-reference/emails/send-email)
 - Discord. Collez dans l’app l’URL d’un webhook entrant créé dans le canal Discord voulu. [Documentation Discord](https://docs.discord.com/developers/resources/webhook)
 
-Le serveur vérifie les rappels chaque minute. Pour confier ces tâches à un ordonnanceur externe, définissez `SILLON_AUTO_JOBS=0`, puis planifiez `npm run sync` et `npm run reminders` depuis le dossier du projet. Pour les déclencher par HTTP, envoyez des requêtes `POST` à `/api/jobs/sync` et `/api/jobs/reminders` avec l’en-tête `Authorization: Bearer <JOB_TOKEN>`. Configurez le même `SILLON_DB_PATH` pour les tâches et le serveur.
+Le serveur vérifie les rappels chaque minute. Pour confier ces tâches à un ordonnanceur externe, définissez `SILLON_AUTO_JOBS=0`, puis planifiez `npm run sync -- --trackmusik` et `npm run reminders` depuis le dossier du projet. Pour les déclencher par HTTP, envoyez des requêtes `POST` à `/api/jobs/sync` et `/api/jobs/reminders` avec l’en-tête `Authorization: Bearer <JOB_TOKEN>`. Configurez le même `SILLON_DB_PATH` pour les tâches et le serveur.
 
 ## Vérification
 
